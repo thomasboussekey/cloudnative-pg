@@ -27,8 +27,8 @@ func (in PgBouncerSpec) IsPaused() bool {
 }
 
 // IsPeeringEnabled returns whether PgBouncer peering is enabled or not.
-func (in PgBouncerSpec) IsPeeringEnabled() bool {
-	return in.EnablePeering != nil && *in.EnablePeering
+func (in *PgBouncerSpec) IsPeeringEnabled() bool {
+	return in != nil && in.EnablePeering != nil && *in.EnablePeering
 }
 
 // GetAuthQuerySecretName returns the specified AuthQuerySecret name for PgBouncer

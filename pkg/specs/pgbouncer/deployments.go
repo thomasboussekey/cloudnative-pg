@@ -53,7 +53,7 @@ func Deployment(pooler *apiv1.Pooler, cluster *apiv1.Cluster) (*appsv1.Deploymen
 		return nil, err
 	}
 
-	podTemplate := podspec.NewFrom(pooler.Spec.Template).
+	podTemplateBuilder := podspec.NewFrom(pooler.Spec.Template).
 		WithLabel(utils.PgbouncerNameLabel, pooler.Name).
 		WithLabel(utils.ClusterLabelName, cluster.Name).
 		WithLabel(utils.PodRoleLabelName, string(utils.PodRolePooler)).
@@ -135,8 +135,18 @@ func Deployment(pooler *apiv1.Pooler, cluster *apiv1.Cluster) (*appsv1.Deploymen
 					Port: intstr.FromInt32(pgBouncerConfig.PgBouncerPort),
 				},
 			},
-		}, false).
-		Build()
+		}, false)
+
+	// The Pod needs to know its own name to find its peer_id when peering is enabled
+	if pooler.Spec.PgBouncer.IsPeeringEnabled() {
+		podTemplateBuilder = podTemplateBuilder.WithContainerEnv("pgbouncer", corev1.EnvVar{
+			Name: "POD_NAME",
+			ValueFrom: &corev1.EnvVarSource{
+				FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"},
+			},
+		}, true)
+	}
+	podTemplate := podTemplateBuilder.Build()
 
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{

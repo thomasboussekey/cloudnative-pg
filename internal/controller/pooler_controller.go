@@ -62,6 +62,7 @@ type PoolerReconciler struct {
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;update;watch;delete;patch
 // +kubebuilder:rbac:groups="",resources=secrets/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;create;delete;update;patch;list;watch
+// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;patch;watch
 // +kubebuilder:rbac:groups="apps",resources=deployments,verbs=get;create;delete;update;patch;list;watch
 
 // Reconcile implements the main reconciliation loop for pooler objects
@@ -160,6 +161,14 @@ func (r *PoolerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	// is a no-op, but service accounts, RBAC, services and PodMonitor are still
 	// reconciled, so drift in those resources is corrected even when the catalog
 	// reference is misconfigured.
+	if err := r.reconcilePeerIDs(ctx, &pooler); err != nil {
+		if apierrs.IsConflict(err) {
+			contextLogger.Debug("Conflict while assigning the peer IDs", "error", err)
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
+		return ctrl.Result{}, err
+	}
+
 	return ctrl.Result{}, r.updateOwnedObjects(ctx, &pooler, resources)
 }
 
@@ -182,6 +191,11 @@ func (r *PoolerReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manage
 			&corev1.Secret{},
 			handler.EnqueueRequestsFromMapFunc(r.mapSecretToPooler()),
 			builder.WithPredicates(secretsPoolerPredicate),
+		).
+		Watches(
+			&corev1.Pod{},
+			handler.EnqueueRequestsFromMapFunc(mapPodToPooler),
+			builder.WithPredicates(poolerPodPredicate),
 		).
 		Watches(
 			&apiv1.ImageCatalog{},

@@ -103,6 +103,10 @@ const (
 	// PgbouncerNameLabel is the name of the label of containing the pooler name
 	PgbouncerNameLabel = MetadataNamespace + "/poolerName"
 
+	// PoolerPeerIDAnnotationName is the name of the annotation, set by the operator
+	// on the Pods of a Pooler with peering enabled, containing the PgBouncer peer_id
+	PoolerPeerIDAnnotationName = MetadataNamespace + "/poolerPeerId"
+
 	// ClusterRoleLabelName is the name of label applied to instances to mark primary/replica
 	//
 	// Deprecated: Use ClusterInstanceRoleLabelName.

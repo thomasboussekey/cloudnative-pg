@@ -57,9 +57,7 @@ func Role(pooler *apiv1.Pooler) *rbacv1.Role {
 		}
 	}
 
-	return &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{
-		Name: pooler.Name, Namespace: pooler.Namespace,
-	}, Rules: []rbacv1.PolicyRule{
+	rules := []rbacv1.PolicyRule{
 		{
 			APIGroups: []string{
 				apiv1.SchemeGroupVersion.Group,
@@ -105,7 +103,22 @@ func Role(pooler *apiv1.Pooler) *rbacv1.Role {
 			},
 			ResourceNames: secretNames,
 		},
-	}}
+	}
+
+	// With peering enabled, each Pod has to discover the peer_id and the IP
+	// of the other Pods of the Pooler. List and watch can't be restricted
+	// by resource name, so the access is granted on the Pods of the namespace.
+	if pooler.Spec.PgBouncer.IsPeeringEnabled() {
+		rules = append(rules, rbacv1.PolicyRule{
+			APIGroups: []string{""},
+			Resources: []string{"pods"},
+			Verbs:     []string{"get", "list", "watch"},
+		})
+	}
+
+	return &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{
+		Name: pooler.Name, Namespace: pooler.Namespace,
+	}, Rules: rules}
 }
 
 // RoleBinding creates a role binding for a given pooler

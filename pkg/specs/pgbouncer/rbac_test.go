@@ -20,6 +20,8 @@ SPDX-License-Identifier: Apache-2.0
 package pgbouncer
 
 import (
+	"k8s.io/utils/ptr"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
@@ -64,6 +66,20 @@ var _ = Describe("Pooler ServiceAccount, Role, and RoleBinding", func() {
 			Expect(role.Rules[2].APIGroups).To(ContainElement(""))
 			Expect(role.Rules[2].Resources).To(ContainElement("secrets"))
 			Expect(role.Rules[2].Verbs).To(ConsistOf("get", "watch"))
+		})
+	})
+
+	Context("when peering is enabled", func() {
+		It("only grants access to the pods when enabled", func() {
+			Expect(Role(pooler).Rules).To(HaveLen(3))
+
+			peered := pooler.DeepCopy()
+			peered.Spec.PgBouncer = &apiv1.PgBouncerSpec{EnablePeering: ptr.To(true)}
+			rules := Role(peered).Rules
+			Expect(rules).To(HaveLen(4))
+			Expect(rules[3].Resources).To(ConsistOf("pods"))
+			Expect(rules[3].Verbs).To(ConsistOf("get", "list", "watch"))
+			Expect(rules[3].ResourceNames).To(BeEmpty())
 		})
 	})
 
