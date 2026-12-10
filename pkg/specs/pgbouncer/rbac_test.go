@@ -20,9 +20,8 @@ SPDX-License-Identifier: Apache-2.0
 package pgbouncer
 
 import (
-	"k8s.io/utils/ptr"
-
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 
