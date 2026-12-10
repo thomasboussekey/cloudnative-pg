@@ -40,6 +40,29 @@ type Secrets struct {
 
 	// The CA that will be used to validate the connections to PostgreSQL
 	ServerCA *corev1.Secret
+
+	// Peering is the peering information of the Pod the configuration is
+	// generated for. It is only used when peering is enabled in the Pooler.
+	Peering *Peering
+}
+
+// Peer is another PgBouncer process taking part in the peering
+type Peer struct {
+	// ID is the peer_id of the other PgBouncer process
+	ID int
+
+	// Host is the address the other PgBouncer process can be reached at
+	Host string
+}
+
+// Peering is the peering information of a PgBouncer process
+type Peering struct {
+	// SelfID is the peer_id of this PgBouncer process. A zero value means
+	// that no ID has been assigned yet, and peering is not rendered.
+	SelfID int
+
+	// Peers are the other PgBouncer processes. This process must not be listed.
+	Peers []Peer
 }
 
 // ConfigurationFiles is a set of configuration files that are needed for
