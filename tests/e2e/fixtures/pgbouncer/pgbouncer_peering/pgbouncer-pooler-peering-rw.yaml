@@ -1,0 +1,13 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: pooler-peering-rw
+spec:
+  cluster:
+    name: cluster-pgbouncer
+
+  instances: 3
+  type: rw
+  pgbouncer:
+    poolMode: session
+    enablePeering: true
