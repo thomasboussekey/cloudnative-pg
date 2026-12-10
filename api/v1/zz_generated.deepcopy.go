@@ -2619,6 +2619,11 @@ func (in *PgBouncerSpec) DeepCopyInto(out *PgBouncerSpec) {
 		*out = new(bool)
 		**out = **in
 	}
+	if in.EnablePeering != nil {
+		in, out := &in.EnablePeering, &out.EnablePeering
+		*out = new(bool)
+		**out = **in
+	}
 	if in.ImageCatalogRef != nil {
 		in, out := &in.ImageCatalogRef, &out.ImageCatalogRef
 		*out = new(ImageCatalogComponentRef)

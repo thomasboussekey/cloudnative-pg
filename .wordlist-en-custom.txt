@@ -185,6 +185,7 @@ ESO
 EdwinaZhu
 EmbeddedObjectMetadata
 EnablePDB
+EnablePeering
 Endevir
 EndpointCA
 EndpointSlice

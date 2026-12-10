@@ -290,6 +290,15 @@ type PgBouncerSpec struct {
 	// +optional
 	Paused *bool `json:"paused,omitempty"`
 
+	// EnablePeering turns on PgBouncer peering (available from PgBouncer 1.19),
+	// so that a query cancellation request landing on a Pod that doesn't own
+	// the session is forwarded to the Pod that does. It is only meaningful
+	// when the Pooler runs more than one instance. The operator manages the
+	// `peer_id` parameter and the `[peers]` section.
+	// +kubebuilder:default:=false
+	// +optional
+	EnablePeering *bool `json:"enablePeering,omitempty"`
+
 	// Image is the pgbouncer container image to use. When set, it takes
 	// precedence over ImageCatalogRef and the operator default, but is
 	// overridden by an explicit image set in the pod template.

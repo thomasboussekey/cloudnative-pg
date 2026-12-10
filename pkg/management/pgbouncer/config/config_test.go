@@ -69,6 +69,65 @@ var _ = Describe("BuildConfigurationFiles", func() {
 		}
 	}
 
+	Context("peering", func() {
+		peeringPooler := func(enabled bool, parameters map[string]string) *apiv1.Pooler {
+			pooler := newPooler(parameters)
+			pooler.Spec.PgBouncer.EnablePeering = &enabled
+			return pooler
+		}
+		peeringSecrets := func(p *Peering) *Secrets {
+			secrets := newSecrets()
+			secrets.Peering = p
+			return secrets
+		}
+
+		It("renders peer_id and a sorted [peers] section when enabled", func() {
+			files, err := BuildConfigurationFiles(peeringPooler(true, nil), peeringSecrets(&Peering{
+				SelfID: 2,
+				Peers:  []Peer{{ID: 3, Host: "10.0.0.3"}, {ID: 1, Host: "10.0.0.1"}},
+			}))
+			Expect(err).ToNot(HaveOccurred())
+			ini := string(files[iniPath])
+			Expect(ini).To(ContainSubstring("peer_id = 2\n"))
+			Expect(ini).To(HaveSuffix("[peers]\n1 = host=10.0.0.1 port=5432\n3 = host=10.0.0.3 port=5432\n"))
+		})
+
+		It("renders peer_id without a [peers] section when there are no other peers", func() {
+			files, err := BuildConfigurationFiles(peeringPooler(true, nil), peeringSecrets(&Peering{SelfID: 1}))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(files[iniPath])).To(ContainSubstring("peer_id = 1\n"))
+			Expect(string(files[iniPath])).ToNot(ContainSubstring("[peers]"))
+		})
+
+		It("renders nothing while no peer_id has been assigned", func() {
+			files, err := BuildConfigurationFiles(peeringPooler(true, nil), peeringSecrets(nil))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(files[iniPath])).ToNot(ContainSubstring("peer_id"))
+			Expect(string(files[iniPath])).ToNot(ContainSubstring("[peers]"))
+		})
+
+		It("renders nothing when disabled, even if peering data is available", func() {
+			files, err := BuildConfigurationFiles(peeringPooler(false, nil), peeringSecrets(&Peering{
+				SelfID: 1,
+				Peers:  []Peer{{ID: 2, Host: "10.0.0.2"}},
+			}))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(files[iniPath])).ToNot(ContainSubstring("peer_id"))
+			Expect(string(files[iniPath])).ToNot(ContainSubstring("[peers]"))
+		})
+
+		It("overrides a user-provided peer_id when enabled, without emitting it twice", func() {
+			files, err := BuildConfigurationFiles(
+				peeringPooler(true, map[string]string{"peer_id": "99"}),
+				peeringSecrets(&Peering{SelfID: 4}),
+			)
+			Expect(err).ToNot(HaveOccurred())
+			ini := string(files[iniPath])
+			Expect(strings.Count(ini, "peer_id")).To(Equal(1))
+			Expect(ini).To(ContainSubstring("peer_id = 4\n"))
+		})
+	})
+
 	It("derives auth_user from the auth query secret when no override is set", func() {
 		files, err := BuildConfigurationFiles(newPooler(nil), newSecrets())
 		Expect(err).ToNot(HaveOccurred())

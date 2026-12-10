@@ -24,6 +24,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/cloudnative-pg/machinery/pkg/fileutils"
@@ -48,7 +49,17 @@ type PgBouncerReconciler struct {
 	poolerWatch          watch.Interface
 	instance             PgBouncerInstanceInterface
 	poolerNamespacedName types.NamespacedName
+
+	// podName is the name of the Pod this reconciler is running into
+	podName string
+
+	// lastPeering is the last peering information successfully computed
+	lastPeering *config.Peering
 }
+
+// peeringSyncInterval is how often the other Pods of the Pooler are
+// looked up when peering is enabled
+const peeringSyncInterval = 5 * time.Second
 
 // NewPgBouncerReconciler creates a new pgbouncer reconciler
 func NewPgBouncerReconciler(poolerNamespacedName types.NamespacedName) (*PgBouncerReconciler, error) {
@@ -61,6 +72,7 @@ func NewPgBouncerReconciler(poolerNamespacedName types.NamespacedName) (*PgBounc
 		client:               client,
 		instance:             NewPgBouncerInstance(),
 		poolerNamespacedName: poolerNamespacedName,
+		podName:              os.Getenv("POD_NAME"),
 	}, nil
 }
 
@@ -101,16 +113,47 @@ func (r *PgBouncerReconciler) watch(ctx context.Context) error {
 	}
 	defer r.Stop()
 
-	for event := range r.poolerWatch.ResultChan() {
-		receivedEvent := event
-		err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			return r.Reconcile(ctx, &receivedEvent)
-		})
-		if err != nil {
-			contextLogger.Error(err, "Reconciliation error")
+	// The other Pods of the Pooler are polled, as the Role granting the
+	// access to the Pods may be created after the Pod is started
+	peersTicker := time.NewTicker(peeringSyncInterval)
+	defer peersTicker.Stop()
+
+	for {
+		select {
+		case event, ok := <-r.poolerWatch.ResultChan():
+			if !ok {
+				return nil
+			}
+			receivedEvent := event
+			err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+				return r.Reconcile(ctx, &receivedEvent)
+			})
+			if err != nil {
+				contextLogger.Error(err, "Reconciliation error")
+			}
+		case <-peersTicker.C:
+			if err := r.synchronizePeers(ctx); err != nil {
+				contextLogger.Error(err, "Error while synchronizing the peers")
+			}
+		case <-ctx.Done():
+			return nil
 		}
 	}
-	return nil
+}
+
+// synchronizePeers refreshes the configuration when peering is enabled,
+// to follow the changes in the Pods of the Pooler
+func (r *PgBouncerReconciler) synchronizePeers(ctx context.Context) error {
+	var pooler apiv1.Pooler
+	if err := r.client.Get(ctx, r.poolerNamespacedName, &pooler); err != nil {
+		return fmt.Errorf("while getting the pooler: %w", err)
+	}
+
+	if !pooler.Spec.PgBouncer.IsPeeringEnabled() {
+		return nil
+	}
+
+	return r.synchronizeConfig(ctx, &pooler)
 }
 
 // Stop stops the controller
@@ -209,6 +252,8 @@ func (r *PgBouncerReconciler) writePgBouncerConfig(ctx context.Context, pooler *
 	}); err != nil {
 		return false, fmt.Errorf("while reading secrets: %w", err)
 	}
+
+	secrets.Peering = r.getPeering(ctx, pooler)
 
 	if configFiles, err = config.BuildConfigurationFiles(pooler, secrets); err != nil {
 		return false, fmt.Errorf("while generating pgbouncer configuration: %w", err)

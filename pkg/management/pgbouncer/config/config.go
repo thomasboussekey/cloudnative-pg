@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"text/template"
 
 	corev1 "k8s.io/api/core/v1"
@@ -90,7 +91,11 @@ auth_query = {{ .AuthQuery }}
 auth_dbname = {{ .AuthDBName }}
 
 {{ .Parameters -}}
-`
+{{ if .PeerID }}peer_id = {{ .PeerID }}
+{{ end }}{{ if .Peers }}
+[peers]
+{{ range .Peers }}{{ .ID }} = host={{ .Host }} port={{ $.ListenPort }}
+{{ end }}{{ end }}`
 	pgbouncerHBAFileTemplateString = `
 local pgbouncer pgbouncer peer
 
@@ -196,6 +201,20 @@ func BuildConfigurationFiles(pooler *apiv1.Pooler, secrets *Secrets) (Configurat
 		return nil, err
 	}
 
+	// When peering is enabled the operator owns peer_id, which is rendered
+	// separately, after the generic parameters
+	var peerID int
+	var peers []Peer
+	if pooler.Spec.PgBouncer.IsPeeringEnabled() {
+		delete(parameters, "peer_id")
+		if secrets.Peering != nil {
+			peerID = secrets.Peering.SelfID
+			if peerID != 0 {
+				peers = sortedPeers(secrets.Peering.Peers)
+			}
+		}
+	}
+
 	// auth_user has its own slot in the pgbouncer.ini template, so an override
 	// is applied to that value and the key is removed from the generic
 	// parameters block to avoid emitting the setting twice. An empty value is
@@ -227,6 +246,9 @@ func BuildConfigurationFiles(pooler *apiv1.Pooler, secrets *Secrets) (Configurat
 		AuthDBName            string
 		Parameters            string
 		PgHba                 []string
+		PeerID                int
+		Peers                 []Peer
+		ListenPort            int
 	}{
 		Pooler:        pooler,
 		AuthQuery:     cleanupPgBouncerQuery(pooler.GetAuthQuery()),
@@ -245,6 +267,9 @@ func BuildConfigurationFiles(pooler *apiv1.Pooler, secrets *Secrets) (Configurat
 		// to be stable.
 		Parameters: stringifyPgBouncerParameters(parameters),
 		PgHba:      pooler.Spec.PgBouncer.PgHBA,
+		PeerID:     peerID,
+		Peers:      peers,
+		ListenPort: PgBouncerPort,
 	}
 
 	if err := pgBouncerIniTemplate.Execute(&pgbouncerIni, templateData); err != nil {
@@ -277,4 +302,13 @@ func BuildConfigurationFiles(pooler *apiv1.Pooler, secrets *Secrets) (Configurat
 	}
 
 	return files, nil
+}
+
+// sortedPeers returns a copy of the passed peers sorted by ID, to have a
+// stable configuration and avoid spurious reloads
+func sortedPeers(peers []Peer) []Peer {
+	result := make([]Peer, len(peers))
+	copy(result, peers)
+	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
+	return result
 }

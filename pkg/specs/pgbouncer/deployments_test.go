@@ -79,6 +79,24 @@ var _ = Describe("Deployment", func() {
 		}
 	})
 
+	It("exposes the pod name only when peering is enabled", func() {
+		hasPodName := func(p *apiv1.Pooler) bool {
+			deployment, err := Deployment(p, cluster)
+			Expect(err).ToNot(HaveOccurred())
+			for _, env := range deployment.Spec.Template.Spec.Containers[0].Env {
+				if env.Name == "POD_NAME" {
+					Expect(env.ValueFrom.FieldRef.FieldPath).To(Equal("metadata.name"))
+					return true
+				}
+			}
+			return false
+		}
+
+		Expect(hasPodName(pooler)).To(BeFalse())
+		pooler.Spec.PgBouncer.EnablePeering = ptr.To(true)
+		Expect(hasPodName(pooler)).To(BeTrue())
+	})
+
 	It("creates a Deployment correctly", func() {
 		deployment, err := Deployment(pooler, cluster)
 		Expect(err).ShouldNot(HaveOccurred())

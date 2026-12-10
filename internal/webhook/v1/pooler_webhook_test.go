@@ -22,6 +22,7 @@ package v1
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	"k8s.io/utils/ptr"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
 
@@ -220,5 +221,70 @@ var _ = Describe("Pooler validateMonitoring", func() {
 			},
 		}
 		Expect(v.validateMonitoring(pooler)).To(HaveLen(1))
+	})
+})
+
+var _ = Describe("Pooler peering validation", func() {
+	var v *PoolerCustomValidator
+
+	newPooler := func(image string, instances int32) *apiv1.Pooler {
+		return &apiv1.Pooler{
+			ObjectMeta: metav1.ObjectMeta{Name: "pooler"},
+			Spec: apiv1.PoolerSpec{
+				Cluster:   apiv1.LocalObjectReference{Name: "cluster"},
+				Instances: ptr.To(instances),
+				PgBouncer: &apiv1.PgBouncerSpec{
+					Image:         image,
+					EnablePeering: ptr.To(true),
+				},
+			},
+		}
+	}
+
+	BeforeEach(func() {
+		v = &PoolerCustomValidator{}
+	})
+
+	DescribeTable("checks the PgBouncer version deduced from the image tag",
+		func(image string, expectError bool) {
+			errs := v.validatePeering(newPooler(image, 2))
+			if expectError {
+				Expect(errs).To(HaveLen(1))
+			} else {
+				Expect(errs).To(BeEmpty())
+			}
+		},
+		Entry("rejects 1.18", "ghcr.io/cloudnative-pg/pgbouncer:1.18.0", true),
+		Entry("rejects 1.17 with a registry port", "registry:5000/pgbouncer:1.17.9-debian", true),
+		Entry("accepts 1.19", "ghcr.io/cloudnative-pg/pgbouncer:1.19.0", false),
+		Entry("accepts 1.26", "ghcr.io/cloudnative-pg/pgbouncer:1.26.1", false),
+		Entry("accepts 2.0", "pgbouncer:2.0.0", false),
+		Entry("accepts a tag that is not a version", "pgbouncer:latest", false),
+		Entry("accepts an image without a tag", "registry:5000/pgbouncer", false),
+		Entry("ignores the digest", "pgbouncer:1.18.0@sha256:abc", true),
+		Entry("accepts the default image", "", false),
+	)
+
+	It("does not validate the version when peering is disabled", func() {
+		pooler := newPooler("pgbouncer:1.18.0", 2)
+		pooler.Spec.PgBouncer.EnablePeering = ptr.To(false)
+		Expect(v.validatePeering(pooler)).To(BeEmpty())
+	})
+
+	It("does not validate the version of an image catalog", func() {
+		pooler := newPooler("", 2)
+		pooler.Spec.PgBouncer.ImageCatalogRef = &apiv1.ImageCatalogComponentRef{}
+		Expect(v.validatePeering(pooler)).To(BeEmpty())
+	})
+
+	It("reports an invalid peer_id parameter as reserved", func() {
+		pooler := newPooler("", 2)
+		pooler.Spec.PgBouncer.Parameters = map[string]string{"peer_id": "3"}
+		Expect(v.validatePgbouncerGenericParameters(pooler)).To(HaveLen(1))
+	})
+
+	It("warns when peering is enabled with a single instance", func() {
+		Expect(v.getAdmissionWarnings(newPooler("", 1))).To(ContainElement(ContainSubstring("enablePeering")))
+		Expect(v.getAdmissionWarnings(newPooler("", 2))).ToNot(ContainElement(ContainSubstring("enablePeering")))
 	})
 })

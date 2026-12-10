@@ -22,6 +22,9 @@ package v1
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
 
 	"github.com/cloudnative-pg/machinery/pkg/log"
 	"github.com/cloudnative-pg/machinery/pkg/stringset"
@@ -32,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	apiv1 "github.com/cloudnative-pg/cloudnative-pg/api/v1"
+	"github.com/cloudnative-pg/cloudnative-pg/internal/configuration"
 	"github.com/cloudnative-pg/cloudnative-pg/internal/webhook/guard"
 )
 
@@ -159,6 +163,11 @@ func (v *PoolerCustomValidator) getAdmissionWarnings(r *apiv1.Pooler) admission.
 			"The .spec.pgbouncer.authQuerySecret field has been deprecated")
 	}
 
+	if r.Spec.PgBouncer.IsPeeringEnabled() && (r.Spec.Instances == nil || *r.Spec.Instances < 2) {
+		warns = append(warns,
+			"The .spec.pgbouncer.enablePeering field has no effect with less than two instances")
+	}
+
 	return warns
 }
 
@@ -250,7 +259,78 @@ func (v *PoolerCustomValidator) validate(r *apiv1.Pooler) (allErrs field.ErrorLi
 	allErrs = append(allErrs, v.validatePgBouncer(r)...)
 	allErrs = append(allErrs, v.validateCluster(r)...)
 	allErrs = append(allErrs, v.validateMonitoring(r)...)
+	allErrs = append(allErrs, v.validatePeering(r)...)
 	return allErrs
+}
+
+// minPeeringPgBouncerVersion is the first PgBouncer version supporting peering
+var minPeeringPgBouncerVersion = [2]int{1, 19}
+
+var pgBouncerImageTagRegexp = regexp.MustCompile(`^(\d+)\.(\d+)`)
+
+// validatePeering checks that peering is not enabled with a PgBouncer image
+// known to be too old to support it. The version is deduced from the image
+// tag, so images that can't be resolved here (image catalogs) or that
+// carry a tag that isn't a version (a digest, `latest`) are accepted.
+func (v *PoolerCustomValidator) validatePeering(r *apiv1.Pooler) field.ErrorList {
+	if !r.Spec.PgBouncer.IsPeeringEnabled() {
+		return nil
+	}
+
+	image := explicitPgBouncerImage(r)
+	if image == "" {
+		return nil
+	}
+
+	major, minor, ok := pgBouncerVersionFromImage(image)
+	if !ok || major > minPeeringPgBouncerVersion[0] ||
+		(major == minPeeringPgBouncerVersion[0] && minor >= minPeeringPgBouncerVersion[1]) {
+		return nil
+	}
+
+	return field.ErrorList{
+		field.Invalid(
+			field.NewPath("spec", "pgbouncer", "enablePeering"),
+			true,
+			fmt.Sprintf("peering requires PgBouncer %d.%d or later, the image %q is older",
+				minPeeringPgBouncerVersion[0], minPeeringPgBouncerVersion[1], image)),
+	}
+}
+
+// explicitPgBouncerImage returns the PgBouncer image of a Pooler when it can be
+// resolved without looking at other resources, or an empty string otherwise
+func explicitPgBouncerImage(r *apiv1.Pooler) string {
+	if r.Spec.Template != nil {
+		for _, c := range r.Spec.Template.Spec.Containers {
+			if c.Name == "pgbouncer" && c.Image != "" {
+				return c.Image
+			}
+		}
+	}
+	if r.Spec.PgBouncer.Image != "" {
+		return r.Spec.PgBouncer.Image
+	}
+	if r.Spec.PgBouncer.ImageCatalogRef != nil {
+		return ""
+	}
+	return configuration.Current.PgbouncerImageName
+}
+
+// pgBouncerVersionFromImage extracts the major and minor version from the tag of an image
+func pgBouncerVersionFromImage(image string) (major, minor int, ok bool) {
+	image, _, _ = strings.Cut(image, "@")
+	name := image[strings.LastIndex(image, "/")+1:]
+	_, tag, found := strings.Cut(name, ":")
+	if !found {
+		return 0, 0, false
+	}
+	match := pgBouncerImageTagRegexp.FindStringSubmatch(tag)
+	if match == nil {
+		return 0, 0, false
+	}
+	major, _ = strconv.Atoi(match[1])
+	minor, _ = strconv.Atoi(match[2])
+	return major, minor, true
 }
 
 // validateMonitoring enforces a configuration hygiene rule: when the metrics

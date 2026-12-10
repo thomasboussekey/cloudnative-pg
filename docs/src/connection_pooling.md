@@ -536,6 +536,75 @@ replicas).
     pointing to the PostgreSQL primary in zone 1.
 :::
 
+## Query cancellation with multiple instances (peering)
+
+A query cancellation request sent by a client opens a new connection, which
+the Pooler service may route to a PgBouncer pod other than the one running the
+query. When that happens, the cancellation request is lost and the query keeps
+running. This affects any `Pooler` with more than one instance.
+
+PgBouncer solves this with
+[peering](https://www.pgbouncer.org/config.html#section-peers) (available
+from PgBouncer 1.19): each PgBouncer process has a unique `peer_id` and knows
+the other processes of the group. When it receives a cancellation request for
+a session it doesn't own, it forwards the request to the process that does.
+
+To enable peering, set `.spec.pgbouncer.enablePeering` to `true`:
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: pooler-example-rw
+spec:
+  cluster:
+    name: cluster-example
+  instances: 3
+  type: rw
+  pgbouncer:
+    poolMode: session
+    enablePeering: true
+```
+
+By default, peering is disabled.
+
+When peering is enabled, the operator:
+
+- assigns a unique `peer_id` to each pod of the `Pooler`, and stores it in
+  the `cnpg.io/poolerPeerId` annotation of the pod. An assigned ID is never
+  changed, and it is only reused after the pod holding it is gone
+- configures `peer_id` and the `[peers]` section in the `pgbouncer.ini` of
+  each pod, using the IP address of the other running pods of the `Pooler`.
+  The list is refreshed every few seconds, so when pods are created, deleted
+  or replaced, the other pods pick up the change shortly after, without being
+  restarted
+- grants the pods of the `Pooler` the permission to `get`, `list` and `watch`
+  the pods of their namespace, which they need to discover their peers
+- sets the `POD_NAME` environment variable in the PgBouncer container
+
+:::info[Important]
+    Enabling or disabling peering changes the pod template of the `Pooler`,
+    and so it triggers a rolling update of the PgBouncer pods.
+:::
+
+:::note
+    Peering has no effect on a `Pooler` with a single instance, and the
+    operator emits a warning in this case. The `enablePeering` option is
+    rejected if the PgBouncer image tag is older than 1.19. The operator can
+    only deduce the version from the image tag, so make sure that the image
+    you use, for example when it is resolved through an image catalog,
+    supports peering.
+:::
+
+:::warning
+    The PgBouncer pods connect to each other, on the PgBouncer port (`5432`),
+    to forward the cancellation requests. If you use network policies, make
+    sure that the pods of a `Pooler` can reach each other on that port.
+:::
+
+The `peer_id` parameter and the `[peers]` section are managed by the operator:
+`peer_id` can't be set in `.spec.pgbouncer.parameters`.
+
 ## PgBouncer configuration options
 
 The operator manages most of the [configuration options for PgBouncer](https://www.pgbouncer.org/config.html),
